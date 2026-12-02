@@ -1,11 +1,15 @@
 # Builds each new Varde image again on GitHub's machines, from the Pi OS image
 # and Varde commit its source.json names, and fails when the result differs
 # from the published image. The run log is public, so anyone can read the
-# outcome without trusting the machine that built the image.
+# outcome without trusting the machine that built the image. Once a week it
+# rebuilds the latest image too, in case a release did not start a run and to
+# show the image still rebuilds the same.
 name: Rebuild
 on:
   release:
     types: [published]
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
     inputs:
       tag:
@@ -24,9 +28,17 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq curl ca-certificates xz-utils fdisk e2fsprogs python3 git > /dev/null
-      - name: Wait for source.json
+      - name: Pick the release
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${{ github.repository }}/releases/latest")
+            TAG=${TAG##*/}
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Rebuilding $TAG"
+      - name: Wait for source.json
         # publish.sh creates the release before it uploads the files.
         run: |
           for i in $(seq 1 45); do
@@ -36,8 +48,6 @@ jobs:
           echo "the release has no source.json" >&2
           exit 1
       - name: Rebuild and compare
-        env:
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           git clone -q https://codefloe.com/varde/varde /tmp/varde
           /tmp/varde/image/rebuild.sh "https://github.com/${{ github.repository }}/releases/download/$TAG"
