@@ -1,0 +1,43 @@
+# Builds each new Varde image again on GitHub's machines, from the Pi OS image
+# and Varde commit its source.json names, and fails when the result differs
+# from the published image. The run log is public, so anyone can read the
+# outcome without trusting the machine that built the image.
+name: Rebuild
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The image release to rebuild
+        required: true
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    # The same e2fsprogs as the image builder, which decides the bytes debugfs writes.
+    container: debian:13
+    timeout-minutes: 90
+    steps:
+      - name: Install the tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq curl ca-certificates xz-utils fdisk e2fsprogs python3 git > /dev/null
+      - name: Wait for source.json
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        # publish.sh creates the release before it uploads the files.
+        run: |
+          for i in $(seq 1 45); do
+            curl -fsSLI "https://github.com/${{ github.repository }}/releases/download/$TAG/source.json" > /dev/null && exit 0
+            sleep 60
+          done
+          echo "the release has no source.json" >&2
+          exit 1
+      - name: Rebuild and compare
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          git clone -q https://codefloe.com/varde/varde /tmp/varde
+          /tmp/varde/image/rebuild.sh "https://github.com/${{ github.repository }}/releases/download/$TAG"
